@@ -5,6 +5,7 @@ namespace Vskstudio\Takt\Tests;
 use Http\Mock\Client;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
+use Psr\Http\Message\RequestInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Vskstudio\Takt\Options;
@@ -34,7 +35,7 @@ final class TaktTest extends TestCase
 
         $takt->event('Signup', ['plan' => 'pro'], new Revenue('29.00', 'EUR'), 'https://example.com/p');
 
-        $req = $mock->getLastRequest();
+        $req = self::lastRequest($mock);
         $this->assertSame('POST', $req->getMethod());
         $this->assertSame('https://takt.example.com/api/event', (string) $req->getUri());
         $this->assertSame('Bearer k_test', $req->getHeaderLine('Authorization'));
@@ -56,7 +57,7 @@ final class TaktTest extends TestCase
 
         $takt->event('Signup', [], null, 'https://example.com/p', 'https://news.example/');
 
-        $body = (array) json_decode((string) $mock->getLastRequest()->getBody(), true);
+        $body = (array) json_decode((string) self::lastRequest($mock)->getBody(), true);
         $this->assertSame('https://news.example/', $body['r']);
     }
 
@@ -67,7 +68,7 @@ final class TaktTest extends TestCase
         $takt = $this->makeClient($mock)->withVisitor('203.0.113.7', 'Mozilla/5.0');
         $takt->pageview('https://example.com/');
 
-        $req = $mock->getLastRequest();
+        $req = self::lastRequest($mock);
         $this->assertSame('203.0.113.7', $req->getHeaderLine('X-Forwarded-For'));
         $this->assertSame('Mozilla/5.0', $req->getHeaderLine('User-Agent'));
     }
@@ -82,7 +83,7 @@ final class TaktTest extends TestCase
         );
         $takt->pageview('https://example.com/');
 
-        $req = $mock->getLastRequest();
+        $req = self::lastRequest($mock);
         $this->assertSame('203.0.113.7X-Injected: 1', $req->getHeaderLine('X-Forwarded-For'));
         $this->assertSame('EvilSet-Cookie: a=b', $req->getHeaderLine('User-Agent'));
         $this->assertFalse($req->hasHeader('X-Injected'));
@@ -101,12 +102,12 @@ final class TaktTest extends TestCase
 
     public function test_default_mode_swallows_errors(): void
     {
+        $this->expectNotToPerformAssertions();
         $mock = new Client();
         $mock->addException(new \RuntimeException('network down'));
         $takt = $this->makeClient($mock);
 
         $takt->event('X');
-        $this->assertTrue(true);
     }
 
     public function test_non_string_props_are_coerced(): void
@@ -115,7 +116,7 @@ final class TaktTest extends TestCase
         $mock->addResponse(new \Nyholm\Psr7\Response(202));
         $takt = $this->makeClient($mock);
         $takt->event('Buy', ['count' => 3, 'paid' => true]);
-        $body = (array) json_decode((string) $mock->getLastRequest()->getBody(), true);
+        $body = (array) json_decode((string) self::lastRequest($mock)->getBody(), true);
         $this->assertSame(['count' => '3', 'paid' => '1'], $body['p']);
     }
 
@@ -127,7 +128,7 @@ final class TaktTest extends TestCase
 
         $takt->event('Signup');
 
-        $body = (array) json_decode((string) $mock->getLastRequest()->getBody(), true);
+        $body = (array) json_decode((string) self::lastRequest($mock)->getBody(), true);
         $this->assertSame('https://example.com/', $body['u']);
     }
 
@@ -139,7 +140,7 @@ final class TaktTest extends TestCase
 
         $takt->event('Signup', [], null, '   ');
 
-        $body = (array) json_decode((string) $mock->getLastRequest()->getBody(), true);
+        $body = (array) json_decode((string) self::lastRequest($mock)->getBody(), true);
         $this->assertSame('https://example.com/', $body['u']);
     }
 
@@ -158,7 +159,7 @@ final class TaktTest extends TestCase
 
         $takt->event('Signup');
 
-        $body = (array) json_decode((string) $mock->getLastRequest()->getBody(), true);
+        $body = (array) json_decode((string) self::lastRequest($mock)->getBody(), true);
         $this->assertSame('https://example.com/', $body['u']);
     }
 
@@ -170,7 +171,7 @@ final class TaktTest extends TestCase
 
         $takt->event('Signup');
 
-        $body = (array) json_decode((string) $mock->getLastRequest()->getBody(), true);
+        $body = (array) json_decode((string) self::lastRequest($mock)->getBody(), true);
         $this->assertSame('', $body['r']);
     }
 
@@ -203,7 +204,7 @@ final class TaktTest extends TestCase
 
         $takt->pageview('https://example.com/');
 
-        $this->assertSame($expected, (string) $mock->getLastRequest()->getUri());
+        $this->assertSame($expected, (string) self::lastRequest($mock)->getUri());
     }
 
     /** @return iterable<string,array{string}> */
@@ -278,7 +279,7 @@ final class TaktTest extends TestCase
 
         $takt->pageview('https://example.com/');
 
-        $this->assertSame($expected, (string) $mock->getLastRequest()->getUri());
+        $this->assertSame($expected, (string) self::lastRequest($mock)->getUri());
     }
 
     /** @param list<string> $redactRoutes */
@@ -296,10 +297,20 @@ final class TaktTest extends TestCase
         );
     }
 
+    private static function lastRequest(Client $mock): RequestInterface
+    {
+        $request = $mock->getLastRequest();
+        if (!$request instanceof RequestInterface) {
+            throw new \LogicException("no request was recorded");
+        }
+
+        return $request;
+    }
+
     /** @return array<mixed> */
     private static function lastBody(Client $mock): array
     {
-        return (array) json_decode((string) $mock->getLastRequest()->getBody(), true);
+        return (array) json_decode((string) self::lastRequest($mock)->getBody(), true);
     }
 
     public function test_redact_routes_rewrites_url_and_same_origin_referrer(): void
@@ -480,10 +491,12 @@ final class TaktTest extends TestCase
         $takt = $this->makeRedactingClient($mock, [])->withRoute('/users/{id}');
 
         $takt->pageview('https://example.com/users/42', route: '  ');
-        $this->assertSame('https://example.com/users/{id}', self::lastBody($mock)['u']);
+        $blankRouteBody = self::lastBody($mock);
+        $this->assertSame('https://example.com/users/{id}', $blankRouteBody['u']);
 
         $takt->pageview('https://example.com/users/42', route: '');
-        $this->assertSame('https://example.com/users/{id}', self::lastBody($mock)['u']);
+        $emptyRouteBody = self::lastBody($mock);
+        $this->assertSame('https://example.com/users/{id}', $emptyRouteBody['u']);
     }
 
     public function test_blank_default_route_leaves_the_url_untouched(): void
